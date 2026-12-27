@@ -1,6 +1,6 @@
 # "What would happen if…?" Shorts pipeline: architecture proposal
 
-Status: **awaiting approval**. No pipeline code exists yet. Facts checked 2026-12-26; how each was checked is in [section 9](#9-what-was-verified-and-how).
+Status: **approved 2026-12-27** with a 2-hour veto window. Progress is in [section 10](#10-build-order). Facts checked 2026-12-26; how each was checked is in [section 9](#9-what-was-verified-and-how).
 
 ## 1. What changes from the brief
 
@@ -9,7 +9,7 @@ Status: **awaiting approval**. No pipeline code exists yet. Facts checked 2026-1
 | 1 | Strict A→B→C gives equal time-slot exposure at 1–3 posts/day | False at 3/day: A is always in slot 1, B in slot 2, C in slot 3. Balanced at 1/day and 2/day (every group/slot/weekday cell equal over 21 days). | Default **2 posts/day**. If set to 3/day, the order shifts by one each day (ABC, BCA, CAB). Config validation rejects unbalanced schedules. |
 | 2 | 30–60 s videos, built to monetize | TikTok Creator Rewards only pays for videos of **at least 1 minute**, and only those posted after joining the program. | `duration_profile: growth` (35–50 s) now; `tiktok_rewards` (61–75 s) once the account qualifies. |
 | 3 | Monetization with minimal input | From **1 Feb 2027**, new YouTube partners need 1,000 subscribers plus 20M qualified Shorts views in 90 days (or 8,000 watch hours in 365 days). At 2 posts/day, 20M is about 111,000 qualified views per video. The early tier (500 subscribers, 3M Shorts views in 90 days, about 16,700 per video) unlocks fan funding and Shopping. | Treat the early tier as the first goal. Keep scenes resolution-independent so 16:9 long-form stays possible. |
-| 4 | Fully automated, repeatable format | YouTube's "inauthentic content" rule makes template-driven, mass-produced channels ineligible, judged **channel-wide**. This is the biggest risk to the project. | New props drawn per video, a structure-similarity check, a consistent point of view, 2/day rather than more, and an optional veto window. |
+| 4 | Fully automated, repeatable format | YouTube's "inauthentic content" rule makes template-driven, mass-produced channels ineligible, judged **channel-wide**. This is the biggest risk to the project. | New props drawn per video, a structure-similarity check, a consistent point of view, 2/day rather than more, and a 2-hour veto window for the first two weeks. |
 | 5 | Track views | YouTube `viewCount` now counts a view the moment playback begins, autoplay included. | Score on `engagedViews` and average percentage viewed (Analytics API). `viewCount` is used only for the 24 h checkpoint, because Analytics data lags 48–72 h. |
 | 6 | Weekly report names the winner | With about 5 videos per group per week, noise dominates. If all three groups were identical, the leader would still show at least 1.5x the runner-up's median views 54% of the time (simulation, log-sd 1.2 assumed). | Report "not enough data" until 14 mature videos per group. Recommend a shift only at P(best) ≥ 0.90. |
 | 7 | Silent unless something breaks | If the server itself dies, it cannot send an alert, so silence is ambiguous. | External dead-man's-switch ping (e.g. healthchecks.io) that alerts when the pings stop. |
@@ -109,28 +109,28 @@ flowchart LR
     H[Daily health check]
   end
   gen & pub & ops <--> DB[(SQLite, WAL)]
-  ops --> N[Discord / Telegram]
+  ops --> N[Telegram / Discord]
   gen & pub & ops --> X[External heartbeat]
 ```
 
 **Stack:** Python 3.13, APScheduler, SQLAlchemy + Alembic on SQLite (WAL), Pydantic, the `anthropic` SDK with structured outputs, Playwright + Chromium + Three.js, FFmpeg, a local embedding model (`fastembed`), Docker Compose.
 
-**Why not Celery or Postgres:** one host and a few jobs per day. All job state lives in the database, not the scheduler, so a restart resumes work. Moving to Postgres means changing one connection string.
+**Why not Celery or Postgres:** one host and a few jobs per day. All job state lives in the database, not the scheduler, so a restart resumes work. The schema avoids SQLite-only features so Postgres stays possible, but that is untested.
 
 ### Repository layout
 
 ```
-config.yaml   .env.example   docker-compose.yml   Dockerfile   alembic/
+config.yaml   .env.example   docker-compose.yml   Dockerfile
 src/whatif/
-  config.py  cli.py  logging.py
-  db/          models.py  repo.py  states.py
+  config.py  domain.py  cli.py
+  db/          engine.py  models.py  states.py  migrations/
   llm/         client.py  ideate.py  script.py  critic.py  factcheck.py  visual_qa.py  prompts/  schemas.py
   dedupe/      embed.py  similarity.py
   audio/       base.py  elevenlabs.py  kokoro.py  sfx.py  mix.py
   render/      compiler.py  layout.py  browser.py  encode.py  media_qa.py
   publishers/  base.py  youtube.py  registry.py
                tiktok/  bridge.py  upload_post.py  blotato.py  outstand.py  socialync.py  drafts.py  direct.py  guardrails.py
-  experiment/  rotation.py  scoring.py  bandit.py  report.py
+  experiment/  rotation.py  slots.py  scoring.py  bandit.py  report.py
   ops/         health.py  quota.py  alerts.py  heartbeat.py  reconcile.py  retention.py
   workers/     generate.py  publish.py  ops.py
 web/           stage.html  engine/  kit/       # Three.js paper engine and reusable props
@@ -144,10 +144,13 @@ tests/         unit/  contract/  golden_frames/
 ```python
 class BasePublisher(ABC):
     platform: Platform
+
     def authenticate(self) -> None: ...
-    def health_check(self) -> HealthReport: ...          # status plus exact remediation text
-    def publish(self, job: PublishJob) -> PublishResult: ...   # PUBLISHED | PENDING | UNKNOWN | FAILED(retryable)
-    def reconcile(self, job: PublishJob) -> PublishResult: ... # added: settles UNKNOWN without re-posting
+    def health_check(self) -> HealthReport: ...  # status plus exact remediation text
+    def publish(
+        self, job: PublishJob
+    ) -> PublishResult: ...  # PUBLISHED | PENDING | UNKNOWN | FAILED(retryable)
+    def reconcile(self, job: PublishJob) -> PublishResult: ...  # added: settles UNKNOWN without re-posting
     def fetch_metrics(self, posts: list[PostRef]) -> list[MetricSnapshot]: ...
 ```
 
@@ -178,65 +181,34 @@ Upload-Post is the only one whose public docs cover both the disclosure label an
 
 **Disclosure defaults:** TikTok `is_aigc: true`, as you asked. YouTube `containsSyntheticMedia: false`, because that flag covers *realistic* altered content and cut paper is not realistic. Both are config toggles.
 
-## 5. Database schema (core tables)
+## 5. Database schema
 
-```sql
-CREATE TABLE concepts (
-  id TEXT PRIMARY KEY, group_id TEXT NOT NULL CHECK (group_id IN ('A','B','C')),
-  hypothetical TEXT NOT NULL, embedding BLOB NOT NULL, embedding_model TEXT NOT NULL,
-  status TEXT NOT NULL, reject_reason TEXT, created_at TEXT NOT NULL);
+Defined in [`src/whatif/db/models.py`](../src/whatif/db/models.py); allowed state changes are in [`states.py`](../src/whatif/db/states.py).
 
-CREATE TABLE scripts (
-  id TEXT PRIMARY KEY, concept_id TEXT NOT NULL REFERENCES concepts(id), attempt INTEGER NOT NULL,
-  storyboard_json TEXT NOT NULL, critic_json TEXT, overall_score REAL, passed INTEGER,
-  model TEXT NOT NULL, prompt_version TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL,
-  UNIQUE (concept_id, attempt));
+| Table | Holds | Rule enforced by the database |
+|---|---|---|
+| `concepts`, `scripts` | Ideas, embeddings, storyboards, critic scores, token cost | One row per concept and attempt |
+| `videos` | Render details, QA result, buffer state | One video per script |
+| `rotation_epochs` | Each stretch of unchanged posting rules | |
+| `slots` | The rotation ledger | One open slot at a time; no rotation position is used twice |
+| `reviews` | Each preview, when it reached you, and your decision | One per slot and video |
+| `publications` | Upload session, platform post ID, retries | **One per video and platform**, so double-posting is impossible |
+| `metric_snapshots` | 24 h, 72 h and 7 d numbers | One per checkpoint |
+| `quota_usage`, `weekly_reports`, `alerts`, `job_runs` | Operations | |
 
-CREATE TABLE videos (
-  id TEXT PRIMARY KEY, script_id TEXT NOT NULL UNIQUE REFERENCES scripts(id), group_id TEXT NOT NULL,
-  state TEXT NOT NULL,             -- voiced|rendering|qa|ready|scheduled|done|failed|vetoed
-  file_path TEXT, sha256 TEXT, duration_s REAL, style_version TEXT, engine_version TEXT, seed INTEGER,
-  render_seconds REAL, qa_json TEXT, ready_at TEXT);
+### How the 2-hour veto works
 
-CREATE TABLE slots (                -- the rotation ledger
-  id INTEGER PRIMARY KEY, scheduled_at TEXT NOT NULL UNIQUE, rotation_index INTEGER NOT NULL,
-  group_id TEXT NOT NULL, video_id TEXT UNIQUE REFERENCES videos(id),
-  status TEXT NOT NULL);           -- open|filled|missed
+1. A slot opens 2 h 10 min before its posting time and takes the longest-waiting video of the group whose turn it is.
+2. The preview goes to Telegram with **Veto** and **Approve** buttons. The 2 hours start when delivery is confirmed. If the preview never arrives, the video is not posted.
+3. No answer means it posts. **Approve** skips the wait. **Veto** discards the video and lines up another from the same group, which gets its own full 2 hours.
+4. A slot can post up to 90 minutes late. Past that it is missed, and the same group takes the next slot.
+5. Fourteen days after the first live post, review switches off by itself (`review.auto_after_days`).
 
-CREATE TABLE publications (
-  id TEXT PRIMARY KEY, video_id TEXT NOT NULL REFERENCES videos(id), platform TEXT NOT NULL, backend TEXT NOT NULL,
-  idempotency_key TEXT NOT NULL UNIQUE, state TEXT NOT NULL, -- queued|uploading|pending|unknown|published|failed
-  upload_session_uri TEXT, platform_post_id TEXT, post_url TEXT, published_at TEXT,
-  attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, last_error TEXT,
-  UNIQUE (video_id, platform));    -- the database itself blocks double-posting
+Telegram replaces Discord as the default because a Discord webhook can only send. It cannot receive a veto.
 
-CREATE TABLE metric_snapshots (
-  publication_id TEXT NOT NULL REFERENCES publications(id), checkpoint TEXT NOT NULL, -- 24h|72h|7d
-  captured_at TEXT NOT NULL, views INTEGER, engaged_views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER,
-  avg_view_pct REAL, raw_json TEXT, PRIMARY KEY (publication_id, checkpoint));
+## 6. Configuration
 
-CREATE TABLE quota_usage (pt_date TEXT, bucket TEXT, units INTEGER NOT NULL, PRIMARY KEY (pt_date, bucket));
-CREATE TABLE weekly_reports (week_start TEXT PRIMARY KEY, scores_json TEXT, p_best_json TEXT, recommendation TEXT, applied INTEGER);
-CREATE TABLE alerts (id INTEGER PRIMARY KEY, dedupe_key TEXT, severity TEXT, message TEXT, opened_at TEXT, resolved_at TEXT);
-CREATE TABLE job_runs (id INTEGER PRIMARY KEY, job TEXT, started_at TEXT, finished_at TEXT, status TEXT, error TEXT);
-```
-
-## 6. Configuration sketch
-
-```yaml
-schedule:   {timezone: America/New_York, slots: ["12:10", "19:10"], buffer_per_group: 2}
-rotation:   {order: [A, B, C], weights: {A: 1, B: 1, C: 1}, auto_apply: false}
-content:    {duration_profile: growth, style: cutout}
-review:     {mode: veto_window, veto_hours: 6}      # auto | veto_window | manual
-llm:        {model: claude-opus-5-6, critic_min_overall: 8, critic_min_dimension: 7, max_retries: 3}
-voice:      {backend: elevenlabs}                   # elevenlabs | kokoro
-publishers:
-  youtube:  {enabled: true, privacy: public, notify_subscribers: false, contains_synthetic_media: false}
-  tiktok:   {backend: audited_bridge, provider: upload_post, is_aigc: true, max_daily_posts: 4, max_inits_per_min: 5}
-alerts:     {channel: discord, weekly_report: "Mon 08:40"}
-```
-
-Secrets stay in `.env` only.
+[`config.yaml`](../config.yaml) controls everything and secrets stay in `.env`. `whatif check` validates both. It rejects, among others: slots too close together for the review window, a group below a 20% share, weights that would lock a group to certain weekdays, and unquoted times (YAML reads `12:10` as the number 730).
 
 ## 7. Docker
 
@@ -271,9 +243,9 @@ One image, three services (`worker-generate`, `worker-publish`, `worker-ops`), e
 
 Sources: [YouTube API discovery document](https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest) · [API revision history](https://developers.google.com/youtube/data/revision_history) · [YPP changes](https://support.google.com/youtube/answer/12843009?hl=en) · [YouTube monetization policies](https://support.google.com/youtube/answer/1311392?hl=en) · [Analytics metrics](https://developers.google.com/youtube/analytics/metrics) · [Analytics data model](https://developers.google.com/youtube/analytics/data_model) · [Google OAuth 2.0](https://developers.google.com/identity/protocols/oauth2) · [Creator Rewards](https://support.tiktok.com/en/business-and-creator/creator-rewards-program/creator-rewards-program) · [TikTok drafts](https://developers.tiktok.com/docs/en/content-posting-api-get-started-upload-content) · [TikTok sharing guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines) · [Upload-Post analytics](https://docs.upload-post.com/api/get-analytics/) · [Upload-Post pricing](https://www.upload-post.com/pricing/) · [Blotato publishing](https://help.blotato.com/api/publish-post) · [Outstand TikTok](https://www.outstand.so/docs/configurations/tiktok) · [Socialync](https://www.socialync.io/help) · [ElevenLabs API pricing](https://elevenlabs.io/pricing/api)
 
-## 10. Build order after approval
+## 10. Build order
 
-1. Config, database, state machine, rotation
+1. Config, database, state machine, rotation, veto window: **done**
 2. Paper engine, prop kit, layout rules, encoder
 3. Claude ideation, script, critic, fact check
 4. Voice, captions, SFX, mix

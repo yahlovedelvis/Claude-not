@@ -1,0 +1,68 @@
+# Single control file for the whole pipeline. Secrets go in .env, never here.
+# Check changes with: whatif check
+
+schedule:
+  timezone: America/New_York      # change this to your audience's timezone
+  slots: ["12:10", "19:10"]       # keep the quotes: unquoted times are misread by YAML
+  buffer_per_group: 2             # finished videos kept ready per group (2 x 3 groups = 6)
+  grace_minutes: 90               # a slot later than this is marked missed, never posted in a burst
+
+review:
+  mode: veto_window               # auto | veto_window | manual
+  veto_hours: 2                   # each video gets this long after its preview reaches you
+  auto_after_days: 14             # full auto this long after the first live post; null = never
+  preview_lead_minutes: 10        # head start so the full window fits before the slot
+
+rotation:
+  order: [A, B, C]
+  weights: {A: 1, B: 1, C: 1}     # whole numbers; no group may fall below a 20% share
+  auto_apply: false               # true = act on the weekly recommendation without asking
+
+groups:
+  A:
+    name: Physics Break
+    angle: One physical law or constant changes. Consequences unfold over seconds to hours.
+  B:
+    name: Everyday Chaos
+    angle: One rule of ordinary human life changes. Consequences unfold over a single day.
+  C:
+    name: Civilization Scale
+    angle: One global system changes. Consequences unfold over years to centuries.
+
+content:
+  style: cutout
+  duration_profile: growth        # switch to tiktok_rewards once the TikTok account qualifies
+  duration_profiles:
+    growth: {min_seconds: 35, max_seconds: 50}
+    tiktok_rewards: {min_seconds: 61, max_seconds: 75}
+
+llm:
+  model: claude-opus-5-6
+  critic_min_overall: 8
+  critic_min_dimension: 7
+  max_retries: 3
+
+voice:
+  backend: elevenlabs             # elevenlabs | kokoro
+
+publishers:
+  dry_run: true                   # nothing is posted anywhere until this is false
+  youtube:
+    enabled: true
+    privacy: public
+    notify_subscribers: false
+    contains_synthetic_media: false   # YouTube's flag covers realistic altered content only
+  tiktok:
+    enabled: true
+    backend: audited_bridge       # audited_bridge | tiktok_drafts | tiktok_direct
+    provider: upload_post         # upload_post | blotato | outstand | socialync
+    is_aigc: true
+    max_daily_posts: 4
+    max_inits_per_minute: 5
+
+alerts:
+  channel: telegram               # telegram | discord (veto buttons need telegram)
+  weekly_report: {weekday: mon, time: "08:40"}
+
+paths:
+  data_dir: ./data

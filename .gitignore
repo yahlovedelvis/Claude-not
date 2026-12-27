@@ -1,0 +1,15 @@
+.env
+data/
+secrets/
+client_secret*.json
+*.db
+*.db-shm
+*.db-wal
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+dist/
