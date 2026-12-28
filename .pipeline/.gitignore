@@ -1,0 +1,3 @@
+# Handoff files are per-run working files: keep the folder, ignore the contents.
+*
+!.gitignore
