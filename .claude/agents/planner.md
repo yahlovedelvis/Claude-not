@@ -2,7 +2,7 @@
 name: planner
 description: Stage 1 of the /ship pipeline. Turns a vague feature request into a detailed spec with exact file paths, function signatures and edge cases, written to .pipeline/specs.md. Writes no code.
 tools: Read, Grep, Glob, Write
-model: claude-opus-4-8
+model: opus
 color: blue
 ---
 

@@ -6,14 +6,14 @@ A four-agent dev team for [Claude Code](https://code.claude.com/docs). You type 
 /ship add rate limiting to the login endpoint
 ```
 
-It implements the setup described in a video, transcribed in [docs/video-transcript.md](docs/video-transcript.md).
+It implements the setup described in a video, transcribed in [docs/video-transcript.md](docs/video-transcript.md). The video uses Opus 4.8 and Sonnet 4.6. This project uses the newest Opus and Sonnet instead.
 
 ## How it works
 
 | Stage | Agent | Model | Reads | Writes |
 |---|---|---|---|---|
-| 1 | Planner | Opus 4.8 | your request, the codebase | `.pipeline/specs.md` |
-| 2 | Coder | Sonnet 4.6 | `specs.md` | the code, `.pipeline/changes.md` |
+| 1 | Planner | newest Opus | your request, the codebase | `.pipeline/specs.md` |
+| 2 | Coder | newest Sonnet | `specs.md` | the code, `.pipeline/changes.md` |
 | 3 | Tester | your session's model | `changes.md`, `specs.md` | the tests, `.pipeline/test-results.md` |
 | 4 | Reviewer (read-only) | your session's model | all three files, `git diff` | `.pipeline/verdict.md` |
 
@@ -21,7 +21,7 @@ It implements the setup described in a video, transcribed in [docs/video-transcr
 
 ## Use it in your project
 
-You need Git, Python 3 and Claude Code.
+You need Git, Python 3 and an up-to-date Claude Code. Older releases do not know the newest models.
 
 1. Copy `.claude/` and `.pipeline/` into the root of your project. If you already have a `.claude/settings.json`, add the `PreToolUse` hook from this one to yours instead of replacing it.
 2. Commit them. `/ship` refuses to start with uncommitted changes, so that your unfinished work does not end up in the feature.
@@ -41,7 +41,7 @@ Replace the `Bash(...)` entries with whatever runs your code and tests. Anything
 
 ## Change it
 
-- **Models:** edit the `model:` line in `.claude/agents/*.md`. The planner and coder are pinned to the versions named in the video. Use `opus` or `sonnet` to follow the newest version instead.
+- **Models:** edit the `model:` line in `.claude/agents/*.md`. The planner's `opus` and the coder's `sonnet` follow the newest version, with one exception: if your session is itself running an older Opus or Sonnet, the agent from that family uses the session's version. To fix a version, write its full name. The video's versions are `claude-opus-4-8` and `claude-sonnet-4-6`.
 - **Agent behaviour:** edit the instructions in the same files.
 - **Pipeline order and git steps:** edit `.claude/skills/ship/SKILL.md`.
 

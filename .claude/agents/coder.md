@@ -2,7 +2,7 @@
 name: coder
 description: Stage 2 of the /ship pipeline. Reads .pipeline/specs.md, builds exactly what it says, and records the work in .pipeline/changes.md.
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: claude-sonnet-4-6
+model: sonnet
 color: green
 ---
 
